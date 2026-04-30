@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Wiki article body — Wikipedia-clean reading */
+.prose-wiki {
+  @apply max-w-prose font-serif text-[17px] leading-[1.7] text-zinc-900;
+}
+.prose-wiki h1 { @apply font-sans text-3xl font-semibold mt-8 mb-4 border-b pb-2 border-zinc-200; }
+.prose-wiki h2 { @apply font-sans text-2xl font-semibold mt-8 mb-3 border-b pb-1 border-zinc-200; }
+.prose-wiki h3 { @apply font-sans text-xl font-semibold mt-6 mb-2; }
+.prose-wiki p  { @apply my-3; }
+.prose-wiki ul { @apply list-disc pl-6 my-3; }
+.prose-wiki ol { @apply list-decimal pl-6 my-3; }
+.prose-wiki blockquote { @apply border-l-4 border-zinc-300 pl-4 italic my-4 text-zinc-700; }
+.prose-wiki a { @apply text-blue-700 underline-offset-2 hover:underline; }
+.prose-wiki a.wikilink-missing { @apply text-red-700 italic; }
+.prose-wiki code { @apply font-mono text-[15px] bg-zinc-100 px-1 rounded; }
