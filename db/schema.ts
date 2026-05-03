@@ -4,13 +4,19 @@ import {
   text,
   timestamp,
   jsonb,
-  bytea,
+  customType,
   integer,
   uniqueIndex,
   index,
   primaryKey,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
+
+const bytea = customType<{ data: Buffer; default: false }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 // Schema notes
 //

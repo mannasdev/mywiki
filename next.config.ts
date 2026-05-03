@@ -8,7 +8,7 @@ const config: NextConfig = {
     },
   },
   // argon2 is a native module; mark it as external on the server
-  serverExternalPackages: ['argon2'],
+  serverExternalPackages: ['argon2', 'node-gyp-build', 'postgres'],
 };
 
 export default config;

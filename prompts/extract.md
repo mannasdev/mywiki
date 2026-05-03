@@ -15,6 +15,7 @@ Rules:
 3. For each entry, write 2-5 short factual sentences. No marketing language, no flattery, no "you seem like a person who...". Just facts.
 4. If you are unsure about a claim, suffix it with `[unsure]`. If you are inferring rather than recalling, suffix with `[inferred]`. If two things you remember contradict, write both and add `[contradicts]` to each.
 5. Quote me directly when you can recall my exact words. Use > blockquotes.
+6. **Wrap the entire response in a single fenced markdown code block** so I can one-click copy. Open with four backtick characters followed immediately by the word "markdown" on the same line. Then your entire dump. Then close with four backtick characters on their own line. Output nothing outside that block — no preamble, no trailing commentary.
 
 Sections, in this order:
 
@@ -51,7 +52,7 @@ Where my own statements have contradicted each other across our conversations, o
 ## Anything Else
 Catch-all for facts that don't fit the categories above. Do not skip this. Use it generously.
 
-Begin the dump now. Do not preface with explanations or caveats. Start directly with `## People`.
+Begin the dump now. Do not preface with explanations or caveats. Open with the fenced code block (rule 6) and start directly with `## People` inside it. Close the fence after the last section. Output nothing outside the fence.
 ```
 
 ---

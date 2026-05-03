@@ -1,23 +1,18 @@
 import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
-import { DrizzleAdapter } from '@auth/drizzle-adapter';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { users } from '@/db/schema';
-import { verifyPassword } from '@/lib/crypto';
+import { verifyPassword, deriveUserKey } from '@/lib/crypto';
+import { rememberKey } from '@/lib/session-keys';
 
 // Email + password only in v1. OAuth deferred.
 //
-// Note on the encryption key: Auth.js gives us a session cookie and a session
-// object, but it does NOT carry the user's plaintext password across requests.
-// That's correct for security but means we can't derive the per-user encryption
-// key from the JWT alone. The pattern: derive the key at /login and stash it in
-// a short-lived signed server-side session store (e.g., redis or an in-memory
-// LRU keyed by session token). For v1 self-host, an in-memory map per Next.js
-// runtime works; horizontal scale is v2.
-//
-// `getEncryptionKey(sessionId)` lives in lib/session-keys.ts (TODO).
+// Session strategy is JWT (stateless). The JWT carries `userId`. The per-user
+// AES-GCM encryption key is derived from the password at signin and held in
+// `lib/session-keys.ts` (an in-memory map keyed by JWT id). Server restart
+// invalidates the key — users must sign in again to decrypt their wiki.
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -25,10 +20,9 @@ const credentialsSchema = z.object({
 });
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
-  adapter: DrizzleAdapter(db),
   session: { strategy: 'jwt' },
   pages: {
-    signIn: '/login',
+    signIn: '/signin',
   },
   providers: [
     Credentials({
@@ -47,8 +41,12 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         const ok = await verifyPassword(user.passwordHash, password);
         if (!ok) return null;
 
-        // After this point lib/session-keys.ts should derive the encryption key
-        // and stash it keyed on the session token. Returning the user identity here.
+        // Derive and stash the encryption key. The token id is created next in
+        // the jwt callback; we re-key by userId here and look up by userId
+        // server-side via getEncryptionKey(userId).
+        const key = await deriveUserKey(password, Buffer.from(user.encryptionSalt));
+        rememberKey(user.id, key);
+
         return { id: user.id, email: user.email };
       },
     }),

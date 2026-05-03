@@ -1,17 +1,13 @@
-import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// synthesize() interface
+// Synthesize the user's wiki from raw memory dumps.
 //
-// Two passes. Pass 1 produces flat candidate articles. Pass 2 reads the pass-1 index
-// and adds wikilinks. If a single call cannot fit all three dumps + instructions,
-// chunk by category. Pass-2 may also add `dangling_refs` for unresolved [[Title]]
-// references the renderer should style as missing-article links.
-//
-// Uses Anthropic tool-use API to force structured Article[] output. Do NOT parse
-// markdown blocks back out of model responses.
+// Two passes. Pass 1 produces flat candidate articles. Pass 2 reads the pass-1
+// index and adds wikilinks. Uses OpenAI structured outputs (JSON schema with
+// strict mode) so we never have to parse markdown out of free-form responses.
 
 export const ArticleType = z.enum([
   'person',
@@ -39,6 +35,7 @@ export const ArticleSchema = z.object({
         sources: z.array(Provider),
       }),
     )
+    .nullable()
     .optional(),
 });
 
@@ -54,91 +51,91 @@ export type SynthesizeArgs = {
   prior_articles?: Article[];
 };
 
-const MODEL = 'claude-sonnet-4-6';
+const MODEL = process.env.OPENAI_MODEL ?? 'gpt-4.1';
 
-const SYSTEM_PROMPT = readFileSync(resolve(process.cwd(), 'prompts/synthesize.md'), 'utf-8')
-  .split('## System prompt (both passes)')[1]
-  ?.split('---')[0]
-  ?.replace(/^```|```$/g, '')
-  ?.trim() ?? '';
+const PROMPT_FILE = readFileSync(resolve(process.cwd(), 'prompts/synthesize.md'), 'utf-8');
+const SYSTEM_PROMPT =
+  PROMPT_FILE.split('## System prompt (both passes)')[1]
+    ?.split('---')[0]
+    ?.replace(/^```|```$/g, '')
+    ?.trim() ?? '';
+const PASS_1_TEMPLATE =
+  PROMPT_FILE.split('## Pass 1 user prompt')[1]
+    ?.split('---')[0]
+    ?.replace(/^```|```$/g, '')
+    ?.trim() ?? '';
+const PASS_2_TEMPLATE =
+  PROMPT_FILE.split('## Pass 2 user prompt')[1]
+    ?.split('---')[0]
+    ?.replace(/^```|```$/g, '')
+    ?.trim() ?? '';
 
-const PASS_1_TEMPLATE = readFileSync(resolve(process.cwd(), 'prompts/synthesize.md'), 'utf-8')
-  .split('## Pass 1 user prompt')[1]
-  ?.split('---')[0]
-  ?.replace(/^```|```$/g, '')
-  ?.trim() ?? '';
-
-const PASS_2_TEMPLATE = readFileSync(resolve(process.cwd(), 'prompts/synthesize.md'), 'utf-8')
-  .split('## Pass 2 user prompt')[1]
-  ?.split('---')[0]
-  ?.replace(/^```|```$/g, '')
-  ?.trim() ?? '';
-
-const SUBMIT_TOOL_PASS_1 = {
-  name: 'submit_articles',
-  description: 'Submit the candidate articles produced in pass 1.',
-  input_schema: {
-    type: 'object' as const,
-    properties: {
-      articles: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            slug: { type: 'string' },
-            title: { type: 'string' },
-            type: {
-              type: 'string',
-              enum: ['person', 'project', 'place', 'company', 'concept', 'philosophy', 'situation', 'pattern'],
-            },
-            content_md: { type: 'string' },
-            sources: {
-              type: 'array',
-              items: { type: 'string', enum: ['chatgpt', 'claude', 'gemini'] },
-              minItems: 1,
-            },
-            contradictions: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  claim: { type: 'string' },
-                  sources: {
-                    type: 'array',
-                    items: { type: 'string', enum: ['chatgpt', 'claude', 'gemini'] },
-                  },
-                },
-                required: ['claim', 'sources'],
-              },
-            },
+const ARTICLE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    slug: { type: 'string' },
+    title: { type: 'string' },
+    type: {
+      type: 'string',
+      enum: ['person', 'project', 'place', 'company', 'concept', 'philosophy', 'situation', 'pattern'],
+    },
+    content_md: { type: 'string' },
+    sources: {
+      type: 'array',
+      items: { type: 'string', enum: ['chatgpt', 'claude', 'gemini'] },
+    },
+    contradictions: {
+      type: ['array', 'null'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          claim: { type: 'string' },
+          sources: {
+            type: 'array',
+            items: { type: 'string', enum: ['chatgpt', 'claude', 'gemini'] },
           },
-          required: ['slug', 'title', 'type', 'content_md', 'sources'],
         },
+        required: ['claim', 'sources'],
       },
+    },
+  },
+  required: ['slug', 'title', 'type', 'content_md', 'sources', 'contradictions'],
+} as const;
+
+const PASS_1_SCHEMA = {
+  name: 'submit_articles',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      articles: { type: 'array', items: ARTICLE_JSON_SCHEMA },
     },
     required: ['articles'],
   },
-};
+} as const;
 
-const SUBMIT_TOOL_PASS_2 = {
-  ...SUBMIT_TOOL_PASS_1,
-  description: 'Submit the wikilink-resolved articles plus any dangling references.',
-  input_schema: {
-    ...SUBMIT_TOOL_PASS_1.input_schema,
+const PASS_2_SCHEMA = {
+  name: 'submit_articles',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
     properties: {
-      ...SUBMIT_TOOL_PASS_1.input_schema.properties,
-      dangling_refs: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Wikilink targets that did not resolve to any article.',
-      },
+      articles: { type: 'array', items: ARTICLE_JSON_SCHEMA },
+      dangling_refs: { type: 'array', items: { type: 'string' } },
     },
     required: ['articles', 'dangling_refs'],
   },
-};
+} as const;
 
 export async function synthesize(args: SynthesizeArgs): Promise<Pass1Output | Pass2Output> {
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  if (!process.env.OPENAI_API_KEY) {
+    throw new Error('OPENAI_API_KEY is not set');
+  }
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
   const dumpByProvider = Object.fromEntries(args.dumps.map((d) => [d.provider, d.raw]));
   const userPrompt =
@@ -153,30 +150,35 @@ export async function synthesize(args: SynthesizeArgs): Promise<Pass1Output | Pa
             (args.prior_index ?? []).map((i) => `- [[${i.title}]] -> ${i.slug}`).join('\n'),
           );
 
-  const tool = args.pass === 1 ? SUBMIT_TOOL_PASS_1 : SUBMIT_TOOL_PASS_2;
+  const schema = args.pass === 1 ? PASS_1_SCHEMA : PASS_2_SCHEMA;
 
-  const resp = await client.messages.create({
+  const resp = await client.chat.completions.create({
     model: MODEL,
-    max_tokens: 30_000,
-    system: SYSTEM_PROMPT,
-    tools: [tool],
-    tool_choice: { type: 'tool', name: 'submit_articles' },
-    messages: [{ role: 'user', content: userPrompt }],
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt },
+    ],
+    response_format: { type: 'json_schema', json_schema: schema },
   });
 
-  const toolUse = resp.content.find((c) => c.type === 'tool_use');
-  if (!toolUse || toolUse.type !== 'tool_use') {
-    throw new Error('synthesize: model did not return tool_use response');
+  const content = resp.choices[0]?.message?.content;
+  if (!content) throw new Error('synthesize: empty response from model');
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(content);
+  } catch (err) {
+    throw new Error(`synthesize: model returned non-JSON (${(err as Error).message})`);
   }
 
-  const input = toolUse.input as Record<string, unknown>;
+  const obj = parsedJson as Record<string, unknown>;
 
   if (args.pass === 1) {
-    const articles = z.array(ArticleSchema).parse(input.articles);
+    const articles = z.array(ArticleSchema).parse(obj.articles);
     return { articles };
   }
 
-  const articles = z.array(ArticleSchema).parse(input.articles);
-  const dangling_refs = z.array(z.string()).parse(input.dangling_refs ?? []);
+  const articles = z.array(ArticleSchema).parse(obj.articles);
+  const dangling_refs = z.array(z.string()).parse(obj.dangling_refs ?? []);
   return { articles, dangling_refs };
 }

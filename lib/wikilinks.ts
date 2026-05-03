@@ -1,6 +1,6 @@
 import type { Plugin } from 'unified';
 import type { Root, Text, Link as MdLink, Parent } from 'mdast';
-import { visit } from 'unist-util-visit';
+import { visit, SKIP } from 'unist-util-visit';
 
 // Resolves [[Title]] to a real article slug within a wiki.
 //
@@ -90,7 +90,7 @@ export const remarkWikilinks: Plugin<[RemarkWikilinkOptions], Root> = (options) 
       if (newChildren.length === 0) return;
 
       (parent as Parent).children.splice(index, 1, ...newChildren);
-      return [visit.SKIP, index + newChildren.length];
+      return [SKIP, index + newChildren.length];
     });
   };
 };
